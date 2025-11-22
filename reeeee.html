@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Website Tổ 4 — Quản lý thành viên</title>
+<style>
+  body { margin:0; font-family:'Comic Sans MS', cursive, sans-serif; background:#fff; overflow:hidden; }
+  canvas { position: fixed; top:0; left:0; width:100%; height:100%; z-index:-1; }
+  .container { max-width:1200px; margin:20px auto; padding:10px; }
+  .card { background: rgba(255,255,255,0.9); border-radius:12px; padding:16px; margin-bottom:16px; box-shadow:0 4px 12px rgba(0,0,0,0.2); }
+  h2 { margin-top:0; color:#333; }
+  input, select { padding:8px; margin:4px; border-radius:6px; border:1px solid #ccc; }
+  button { padding:6px 10px; border:none; border-radius:6px; background:#7b2cff; color:#fff; cursor:pointer; margin:2px; }
+  button.warn { background:#ff6b6b; }
+  .muted { color:#555; font-size:14px; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; }
+  th,td { border-bottom:1px solid #ccc; padding:6px; text-align:left; }
+  .notification { background:#00ffd1; padding:10px; border-radius:6px; margin-bottom:10px; color:#021018; font-weight:bold; }
+  .topbar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px; }
+</style>
+</head>
+<body>
+<canvas id="doodle"></canvas>
+
+<div class="container">
+  <div class="topbar">
+    <div>
+      <strong id="siteTitle">Website Tổ 4 — Quản lý thành viên</strong>
+      <span class="muted" id="timeDisplay" style="margin-left:12px;"></span>
+    </div>
+    <div>
+      <span id="sessionInfo" class="muted"></span>
+      <button id="logoutBtn" style="display:none;" onclick="logout()">Đăng xuất</button>
+    </div>
+  </div>
+
+  <div id="notify" class="notification" style="display:none;"></div>
+
+  <div class="card" id="authCard">
+    <h2>Đăng nhập / Đăng ký</h2>
+    <input id="userInput" placeholder="Tên tài khoản"><br>
+    <input id="passInput" placeholder="Mật khẩu" type="password"><br>
+    <button onclick="login()">Đăng nhập</button>
+    <button onclick="register()">Tạo tài khoản mới</button>
+  </div>
+
+  <div class="card" id="adminPanel" style="display:none;">
+    <h2>Admin — Quản lý</h2>
+
+    <h3>Quản lý tuần</h3>
+    <select id="weekSelect" onchange="changeWeek()"></select>
+    <button onclick="newWeek()">➕ Tạo tuần mới</button>
+    <button onclick="renameWeek()">✏️ Đổi tên tuần</button>
+    <button class="warn" onclick="deleteWeek()">🗑️ Xóa tuần</button>
+
+    <hr>
+
+    <input id="newMember" placeholder="Tên học sinh">
+    <button onclick="addMember()">Thêm học sinh</button>
+  </div>
+
+  <div class="card">
+    <h2>Bảng tuần <span id="currentWeekName" class="muted"></span></h2>
+    <table>
+      <thead><tr><th>STT</th><th>Tên</th><th>Điểm tích cực</th><th>Thao tác</th></tr></thead>
+      <tbody id="weekTable"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Bảng xếp hạng tuần</h2>
+    <table>
+      <thead><tr><th>Thứ tự</th><th>Tên</th><th>Điểm</th><th>Thao tác</th></tr></thead>
+      <tbody id="rankTable"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+/* ===== CANVAS ===== */
+const canvas=document.getElementById('doodle');
+const ctx=canvas.getContext('2d');
+function resizeCanvas(){ canvas.width=window.innerWidth; canvas.height=window.innerHeight; }
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+/* particle effect */
+let particles=[];
+for(let i=0;i<100;i++){
+  particles.push({x:Math.random()*canvas.width, y:Math.random()*canvas.height, vx:(Math.random()-0.5)*1.5, vy:(Math.random()-0.5)*1.5, size:2+Math.random()*3});
+}
+function drawParticles(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  particles.forEach(p=>{
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.size,0,2*Math.PI);
+    ctx.fillStyle='#7b2cff';
+    ctx.fill();
+    p.x+=p.vx; p.y+=p.vy;
+    if(p.x<0||p.x>canvas.width) p.vx*=-1;
+    if(p.y<0||p.y>canvas.height) p.vy*=-1;
+  });
+  requestAnimationFrame(drawParticles);
+}
+drawParticles();
+
+canvas.addEventListener('click',e=>{
+  for(let i=0;i<10;i++){
+    particles.push({x:e.clientX, y:e.clientY, vx:(Math.random()-0.5)*2, vy:(Math.random()-0.5)*2, size:2+Math.random()*3});
+  }
+});
+
+/* ===== STORAGE ===== */
+const STORAGE_KEY = 'to4_state_v1';
+
+let state = {
+  users: [{user:'Nghieu', pass:'hieu2010', role:'admin'}],
+  weeks: [ { name:'Tuần 1', members: [] } ],
+  currentWeek: 0,
+  session: null,
+  lastAutoCreateDate: null
+};
+
+function saveState(){
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+function loadState(){
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if(!raw) return;
+  try{
+    const s = JSON.parse(raw);
+    state = {...state, ...s};
+  }catch(e){}
+}
+loadState();
+
+/* ===== TIME VN ===== */
+function getVietnamTime(){
+  const s = new Date().toLocaleString("en-US",{timeZone:"Asia/Ho_Chi_Minh"});
+  return new Date(s);
+}
+function getVietnamDay(){
+  return getVietnamTime().getDay(); // 0 = CN
+}
+function getVietnamDateString(){
+  const t = getVietnamTime();
+  const y=t.getFullYear(), m=String(t.getMonth()+1).padStart(2,'0'), d=String(t.getDate()).padStart(2,'0');
+  return `${y}-${m}-${d}`;
+}
+function updateTimeDisplay(){
+  document.getElementById("timeDisplay").textContent =
+    getVietnamTime().toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"});
+}
+setInterval(updateTimeDisplay, 1000);
+updateTimeDisplay();
+
+/* ===== NOTIFY ===== */
+function showNotify(msg){
+  const el=document.getElementById('notify');
+  el.textContent=msg;
+  el.style.display='block';
+  setTimeout(()=>el.style.display='none',3000);
+}
+
+/* ===== AUTH ===== */
+function login(){
+  const u=document.getElementById('userInput').value.trim();
+  const p=document.getElementById('passInput').value.trim();
+  const found=state.users.find(x=>x.user===u && x.pass===p);
+  if(found){
+    state.session={user:found.user, role:found.role};
+    saveState();
+    showNotify("Đăng nhập thành công!");
+    updateUI();
+  } else alert("Sai tài khoản hoặc mật khẩu");
+}
+function register(){
+  const u=document.getElementById('userInput').value.trim();
+  const p=document.getElementById('passInput').value.trim();
+  if(!u||!p) return alert("Nhập đầy đủ!");
+  if(state.users.find(x=>x.user===u)) return alert("Tài khoản tồn tại!");
+  state.users.push({user:u,pass:p,role:'guest'});
+  state.session={user:u, role:'guest'};
+  saveState();
+  showNotify("Tạo tài khoản thành công!");
+  updateUI();
+}
+function logout(){
+  state.session=null;
+  saveState();
+  updateUI();
+}
+
+/* ===== WEEK MANAGEMENT ===== */
+function loadWeekSelect(){
+  const sel=document.getElementById('weekSelect');
+  sel.innerHTML='';
+  state.weeks.forEach((w,i)=>{
+    const op=document.createElement('option');
+    op.value=i;
+    op.textContent=w.name;
+    if(i===state.currentWeek) op.selected=true;
+    sel.appendChild(op);
+  });
+  document.getElementById("currentWeekName").textContent =
+    "(" + state.weeks[state.currentWeek].name + ")";
+}
+
+function changeWeek(){
+  state.currentWeek=parseInt(document.getElementById("weekSelect").value);
+  saveState();
+  renderTables();
+}
+
+function newWeek(){
+  if(!confirm("Tạo tuần mới?")) return;
+  const newMembers = state.weeks[state.currentWeek].members.map(m=>({name:m.name, score:0}));
+  state.weeks.push({ name:`Tuần ${state.weeks.length+1}`, members:newMembers });
+  state.currentWeek=state.weeks.length-1;
+  saveState();
+  loadWeekSelect();
+  renderTables();
+  showNotify("Đã tạo tuần mới!");
+}
+
+function renameWeek(){
+  const n=prompt("Tên tuần mới:", state.weeks[state.currentWeek].name);
+  if(!n) return;
+  state.weeks[state.currentWeek].name=n;
+  saveState();
+  loadWeekSelect();
+  renderTables();
+}
+
+function deleteWeek(){
+  if(state.weeks.length===1) return alert("Không thể xóa tuần duy nhất.");
+  if(!confirm("Xóa tuần này?")) return;
+  state.weeks.splice(state.currentWeek,1);
+  if(state.currentWeek>=state.weeks.length) state.currentWeek=state.weeks.length-1;
+  saveState();
+  loadWeekSelect();
+  renderTables();
+}
+
+/* ===== MEMBERS ===== */
+function addMember(){
+  const name=document.getElementById('newMember').value.trim();
+  if(!name) return alert("Nhập tên!");
+  state.weeks[state.currentWeek].members.push({name:name,score:0});
+  document.getElementById('newMember').value='';
+  saveState();
+  renderTables();
+}
+
+function withinAllowedHours(){
+  const h=getVietnamTime().getHours();
+  return h>=6 && h<22;
+}
+function canModify(){
+  if(!state.session) return false;
+  if(state.session.role==='admin') return true;
+  return withinAllowedHours();
+}
+
+function addScore(name){
+  if(!canModify()) return showNotify("Ngoài giờ cộng điểm (6h–22h). Admin vẫn được.");
+  const m=state.weeks[state.currentWeek].members.find(a=>a.name===name);
+  m.score++;
+  saveState();
+  renderTables();
+}
+
+function deleteScore(name){
+  if(!canModify()) return showNotify("Ngoài giờ trừ điểm.");
+  const m=state.weeks[state.currentWeek].members.find(a=>a.name===name);
+  if(m.score>0) m.score--;
+  saveState();
+  renderTables();
+}
+
+function deleteMember(name){
+  if(!confirm("Xóa học sinh?")) return;
+  state.weeks[state.currentWeek].members=
+    state.weeks[state.currentWeek].members.filter(a=>a.name!==name);
+  saveState();
+  renderTables();
+}
+
+/* ===== AUTO WEEK CREATE ON SUNDAY ===== */
+function autoCreateWeekIfSunday(){
+  const day=getVietnamDay(); // 0 = CN
+  const today=getVietnamDateString();
+  if(day===0){
+    if(state.lastAutoCreateDate===today) return;
+    const newMembers = state.weeks[state.currentWeek].members.map(m=>({name:m.name,score:0}));
+    state.weeks.push({ name:`Tuần ${state.weeks.length+1}`, members:newMembers });
+    state.currentWeek=state.weeks.length-1;
+    state.lastAutoCreateDate=today;
+    saveState();
+    loadWeekSelect();
+    renderTables();
+    showNotify("🔔 Chủ nhật: Đã tạo tuần mới & reset điểm!");
+  }
+}
+
+/* ===== RENDER ===== */
+function renderTables(){
+  loadWeekSelect();
+
+  const members=state.weeks[state.currentWeek].members;
+  const weekT=document.getElementById('weekTable');
+  weekT.innerHTML='';
+
+  members.forEach((m,i)=>{
+    let btn='';
+    if(state.session){
+      if(state.session.role==='admin'){
+        btn=`<button onclick="addScore('${m.name}')">+1</button>
+             <button onclick="deleteScore('${m.name}')">-1</button>
+             <button class="warn" onclick="deleteMember('${m.name}')">Xóa</button>`;
+      } else {
+        btn = canModify()
+          ? `<button onclick="addScore('${m.name}')">+1</button>
+             <button onclick="deleteScore('${m.name}')">-1</button>`
+          : `<span class="muted">Ngoài giờ</span>`;
+      }
+    } else btn=`<span class="muted">Đăng nhập</span>`;
+
+    weekT.innerHTML+=`
+      <tr>
+        <td>${i+1}</td>
+        <td>${m.name}</td>
+        <td>${m.score}</td>
+        <td>${btn}</td>
+      </tr>
+    `;
+  });
+
+  const rankT=document.getElementById('rankTable');
+  rankT.innerHTML='';
+  
+  [...members].sort((a,b)=>b.score-a.score).forEach((m,i)=>{
+    let btn='';
+    if(state.session){
+      if(state.session.role==='admin'){
+        btn=`<button onclick="addScore('${m.name}')">+1</button>
+             <button onclick="deleteScore('${m.name}')">-1</button>
+             <button class="warn" onclick="deleteMember('${m.name}')">Xóa</button>`;
+      } else {
+        btn = canModify()
+          ? `<button onclick="addScore('${m.name}')">+1</button>
+             <button onclick="deleteScore('${m.name}')">-1</button>`
+          : `<span class="muted">Ngoài giờ</span>`;
+      }
+    } else btn=`<span class="muted">Đăng nhập</span>`;
+
+    rankT.innerHTML+=`
+      <tr>
+        <td>${i+1}</td>
+        <td>${m.name}</td>
+        <td>${m.score}</td>
+        <td>${btn}</td>
+      </tr>
+    `;
+  });
+
+  const si=document.getElementById('sessionInfo');
+  if(state.session){
+    si.textContent = `${state.session.user} (${state.session.role})`;
+    document.getElementById('logoutBtn').style.display='inline';
+    document.getElementById('authCard').style.display='none';
+    document.getElementById('adminPanel').style.display =
+      state.session.role==='admin' ? 'block':'none';
+  } else {
+    si.textContent='';
+    document.getElementById('logoutBtn').style.display='none';
+    document.getElementById('authCard').style.display='block';
+    document.getElementById('adminPanel').style.display='none';
+  }
+}
+
+/* ===== INIT ===== */
+function init(){
+  if(!state.weeks.length){
+    state.weeks=[{name:"Tuần 1",members:[]}];
+    state.currentWeek=0;
+  }
+  autoCreateWeekIfSunday();
+  renderTables();
+}
+init();
+
+/* ===== AUTO CHECK EVERY MINUTE ===== */
+setInterval(()=>{ autoCreateWeekIfSunday(); },60000);
+
+</script>
+</body>
+</html>
